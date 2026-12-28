@@ -361,6 +361,21 @@ module JSONAPI
           find_recursive_relationships(obj, inclusion_tree, relationship_data, passthrough_options)
         end
 
+        # A relationship can lead back to a primary resource. Keep it in data
+        # only, with any additional linkages requested through the nested path.
+        resources = options[:is_collection] ? primary_data : [primary_data]
+        resources.each_with_index do |resource, index|
+          next unless resource && resource['id']
+          related = relationship_data.delete([resource['type'], resource['id']])
+          next unless related && resource['relationships']
+          next if (related[:include_linkages] - include_linkages).empty?
+
+          serializer = options[:serializer] || find_serializer_class(objects[index], options)
+          linkages = include_linkages | related[:include_linkages]
+          resource['relationships'] = serializer.new(objects[index],
+            passthrough_options.merge(include_linkages: linkages)).relationships
+        end
+
         result['included'] = relationship_data.map do |_, data|
           included_passthrough_options = {}
           included_passthrough_options[:base_url] = passthrough_options[:base_url]
@@ -517,7 +532,7 @@ module JSONAPI
               # Spec: A compound document MUST NOT include more than one resource object for each
               # type and id pair.
               # http://jsonapi.org/format/#document-structure-compound-documents
-              key = [obj_serializer.type, obj_serializer.id]
+              key = [obj_serializer.type.to_s, obj_serializer.id.to_s]
 
               # This is special: we know at this level if a child of this parent will also been
               # included in the compound document, so we can compute exactly what linkages should
