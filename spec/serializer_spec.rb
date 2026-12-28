@@ -735,6 +735,18 @@ describe JSONAPI::Serializer do
       expect { JSONAPI::Serializer.serialize(user, include: ['fake-attr']) }.to raise_error
     end
 
+    it 'keeps the relationship back to the primary resource without including it twice' do
+      post = create(:post)
+      post.long_comments = [create(:long_comment, post: post)]
+
+      document = JSONAPI::Serializer.serialize(post, include: ['long-comments.post'])
+
+      expect(document['included'].size).to eq(1)
+      expect(document['included'].first['relationships']['post']['data']).to eq({
+        'type' => 'posts', 'id' => post.id.to_s
+      })
+    end
+
     it 'handles recursive loading of relationships' do
       user = create(:user)
       long_comments = create_list(:long_comment, 2, user: user)
@@ -745,10 +757,10 @@ describe JSONAPI::Serializer do
       expected_data = {
         'data' => serialize_primary(post, {
           serializer: MyApp::PostSerializer,
-          include_linkages: ['long-comments']
+          include_linkages: ['long-comments', 'author']
         }),
         'included' => [
-          # Intermediates are included: long-comments, long-comments.post, and long-comments.post.author
+          # The post is already in primary data and carries the author linkage there.
           #  http://jsonapi.org/format/#document-structure-compound-documents
           serialize_primary(post.long_comments.first, {
             serializer: MyApp::LongCommentSerializer,
@@ -757,10 +769,6 @@ describe JSONAPI::Serializer do
           serialize_primary(post.long_comments.last, {
             serializer: MyApp::LongCommentSerializer,
             include_linkages: ['post']
-          }),
-          serialize_primary(post, {
-            serializer: MyApp::PostSerializer,
-            include_linkages: ['author', 'post.long-comments', ]
           }),
           serialize_primary(post.author, {serializer: MyAppOtherNamespace::UserSerializer})
         ],
@@ -849,7 +857,7 @@ describe JSONAPI::Serializer do
 
       expected_primary_data = serialize_primary(post, {
         serializer: MyApp::PostSerializer,
-        include_linkages: ['long-comments'],
+        include_linkages: ['long-comments', 'author'],
       })
       expected_data = {
         'data' => expected_primary_data,
@@ -861,10 +869,6 @@ describe JSONAPI::Serializer do
           serialize_primary(long_comments.last, {
             serializer: MyApp::LongCommentSerializer,
             include_linkages: ['post'],
-          }),
-          serialize_primary(post, {
-            serializer: MyApp::PostSerializer,
-            include_linkages: ['author'],
           }),
           serialize_primary(post.author, {serializer: MyAppOtherNamespace::UserSerializer}),
         ],
@@ -880,6 +884,22 @@ describe JSONAPI::Serializer do
     end
 
     context 'on collection' do
+      it 'recognizes a primary resource by type and id across different instances' do
+        first = create(:post)
+        second = create(:post, :with_author)
+        comment = create(:long_comment, post: second.dup)
+        first.long_comments = [comment]
+
+        document = JSONAPI::Serializer.serialize([first, second],
+          is_collection: true, include: ['long-comments.post.author'])
+
+        expect(document['included'].map { |item| item['type'] }).to eq(['long-comments', 'users'])
+        expect(document['data'].first['relationships']['author']).not_to have_key('data')
+        expect(document['data'].last['relationships']['author']['data']).to eq({
+          'type' => 'users', 'id' => second.author.id.to_s
+        })
+      end
+
       it 'handles include of has_many relationships with compound document' do
         long_comments = create_list(:long_comment, 2)
         posts = create_list(:post, 2, :with_author, long_comments: long_comments)
@@ -1256,10 +1276,10 @@ describe JSONAPI::Serializer do
       expected_data = {
         'data' => serialize_primary(post, {
           serializer: Api::V1::MyApp::PostSerializer,
-          include_linkages: ['long-comments']
+          include_linkages: ['long-comments', 'author']
         }),
         'included' => [
-          # Intermediates are included: long-comments, long-comments.post, and long-comments.post.author
+          # The post is already in primary data and carries the author linkage there.
           #  http://jsonapi.org/format/#document-structure-compound-documents
           serialize_primary(post.long_comments.first, {
             serializer: Api::V1::MyApp::LongCommentSerializer,
@@ -1268,10 +1288,6 @@ describe JSONAPI::Serializer do
           serialize_primary(post.long_comments.last, {
             serializer: Api::V1::MyApp::LongCommentSerializer,
             include_linkages: ['post']
-          }),
-          serialize_primary(post, {
-            serializer: Api::V1::MyApp::PostSerializer,
-            include_linkages: ['author', 'post.long-comments']
           }),
           serialize_primary(post.author, {serializer: Api::V1::MyApp::UserSerializer})
         ],
